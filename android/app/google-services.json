@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "165647453018",
+    "project_id": "pillproject-7e1e1",
+    "storage_bucket": "pillproject-7e1e1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:165647453018:android:0a34dfe95d6e60a78ac163",
+        "android_client_info": {
+          "package_name": "com.example.pill_project"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "165647453018-lrjsak1ohiqrkfo9j8qnsui0pgoovr66.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.pill_project",
+            "certificate_hash": "d1883ff57792b91b77a302e18cbdeb97bafe3612"
+          }
+        },
+        {
+          "client_id": "165647453018-kkjc0uqv008k6eurb92j13nrum63fl9e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBZyA7ZApHwmYZ7dz8cx09SqFnYXQprDaA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "165647453018-kkjc0uqv008k6eurb92j13nrum63fl9e.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "165647453018-v8s54momfj1nq6f210irvah5en2epmr4.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.pillProject"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
