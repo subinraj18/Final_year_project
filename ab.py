@@ -1,96 +1,216 @@
-from flask import Flask, jsonify
-from ultralytics import YOLO
-import cv2
-import datetime
-import time 
 import os
+import time
+import datetime
+import cv2
+import numpy as np
+from flask import Flask, jsonify, request
+from ultralytics import YOLO
+import tensorflow as tf # Used for TFLite Interpreter
 
 app = Flask(__name__)
 
-# === YOLO Setup ===
-# IMPORTANT: Update this path to your actual best.pt file location
-MODEL_PATH = r"C:\Project\PillMateOG_project\best.pt"
-yolo_model = None 
+# ==========================================
+# 1. SETUP & MODEL LOADING
+# ==========================================
+YOLO_PATH = r"C:\Project\PillMateOG_project\best.pt"
+TFLITE_PATH = "model_unquant.tflite"  # <--- NEW FILE
+LABELS_PATH = "labels.txt"     
 
+yolo_model = None
+interpreter = None
+input_details = None
+output_details = None
+class_names = []
+
+# --- Load YOLO ---
 try:
-    if os.path.exists(MODEL_PATH):
-        yolo_model = YOLO(MODEL_PATH)
+    if os.path.exists(YOLO_PATH):
+        yolo_model = YOLO(YOLO_PATH)
         print("✅ YOLO model loaded successfully.")
     else:
-        print(f"❌ Model file not found at: {MODEL_PATH}")
+        print(f"❌ YOLO file not found at: {YOLO_PATH}")
 except Exception as e:
-    print(f"❌ Error loading YOLO model: {e}")
+    print(f"❌ Error loading YOLO: {e}")
+
+# --- Load TFLite Classifier ---
+try:
+    if os.path.exists(TFLITE_PATH):
+        # Load the TFLite model and allocate tensors.
+        interpreter = tf.lite.Interpreter(model_path=TFLITE_PATH)
+        interpreter.allocate_tensors()
+
+        # Get input and output tensors.
+        input_details = interpreter.get_input_details()
+        output_details = interpreter.get_output_details()
+
+        # Load Labels
+        if os.path.exists(LABELS_PATH):
+            with open(LABELS_PATH, "r") as f:
+                class_names = [line.strip() for line in f.readlines()]
+            print("✅ TFLite Classification model loaded successfully.")
+        else:
+            print(f"❌ Labels file not found at: {LABELS_PATH}")
+    else:
+        print(f"❌ TFLite file not found at: {TFLITE_PATH}")
+except Exception as e:
+    print(f"❌ Error loading TFLite model: {e}")
 
 
-@app.route('/count_pills', methods=['POST'])
-def count_pills():
-    print(f"\n[{datetime.datetime.now()}] /count_pills called. Activating Live View...")
-    
-    if yolo_model is None:
-        return jsonify({"error": "YOLO model failed to load at server startup. Check MODEL_PATH."}), 500
-
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        print("[Camera] Could not open webcam.")
-        return jsonify({"error": "Failed to access webcam"}), 500
-
-    frame_to_count = None
-    start_time = time.time()
-    MAX_LIVE_TIME = 5.0  # Show the live feed for a maximum of 5 seconds
+# ==========================================
+# 2. HELPER FUNCTION: Classify One Pill
+# ==========================================
+def identify_pill_crop(crop_img):
+    """
+    Resizes crop to 224x224, normalizes, and predicts using TFLite.
+    """
+    if interpreter is None:
+        return "Unknown", 0.0
 
     try:
-        # --- Real-Time View Loop (Runs on button click for 5 seconds) ---
-        print(f"[Live View] Showing camera feed for {MAX_LIVE_TIME}s. Press 'q' to skip and capture.")
+        # 1. Resize to 224x224 (Standard for Teachable Machine)
+        img = cv2.resize(crop_img, (224, 224), interpolation=cv2.INTER_AREA)
+        
+        # 2. Convert to Float32 and Normalize (0 to 1)
+        # Teachable Machine TFLite (Floating Point) expects 0.0 - 1.0
+        img_array = np.asarray(img, dtype=np.float32).reshape(1, 224, 224, 3)
+        img_array = (img_array / 127.5) - 1
+
+        # 3. Set Input Tensor
+        interpreter.set_tensor(input_details[0]['index'], img_array)
+
+        # 4. Run Inference
+        interpreter.invoke()
+
+        # 5. Get Output Tensor
+        output_data = interpreter.get_tensor(output_details[0]['index'])
+        prediction = output_data[0]
+        
+        # 6. Find Best Match
+        index = np.argmax(prediction)
+        confidence = float(prediction[index])
+        
+        # Clean label (removes "0 ", "1 " prefix if present)
+        if index < len(class_names):
+            raw_label = class_names[index]
+            clean_label = raw_label[2:].strip() if len(raw_label) > 2 and raw_label[0].isdigit() else raw_label
+            return clean_label, confidence
+        else:
+            return "Unknown", 0.0
+            
+    except Exception as e:
+        print(f"Classification error: {e}")
+        return "Error", 0.0
+
+
+# ==========================================
+# 3. MAIN ROUTE (Unchanged Logic)
+# ==========================================
+@app.route('/scan_medication', methods=['POST'])
+def scan_medication():
+    print(f"\n[{datetime.datetime.now()}] /scan_medication called.")
+    
+    if yolo_model is None:
+        return jsonify({"error": "YOLO model not loaded."}), 500
+
+    req_data = request.get_json(silent=True) or {}
+    expected_med = req_data.get('expected_medication', '').lower()
+    print(f"🎯 Expected Medication: {expected_med if expected_med else 'None specified'}")
+
+    cap = cv2.VideoCapture(1)
+    if not cap.isOpened():
+        return jsonify({"error": "Failed to access webcam"}), 500
+
+    frame_to_process = None
+    start_time = time.time()
+    MAX_LIVE_TIME = 5.0 
+
+    try:
+        # Phase A: Live View
+        print(f"[Live View] Showing feed for {MAX_LIVE_TIME}s...")
         while (time.time() - start_time) < MAX_LIVE_TIME:
             ret, frame = cap.read()
-            if not ret:
-                print("[Camera] Failed to read frame.")
-                break
+            if not ret: break
 
-            # Run detection on the live frame to show bounding boxes
-            results = yolo_model(frame, verbose=False)
+            results = yolo_model(frame, verbose=False, conf=0.4)
             annotated_frame = results[0].plot()
 
-            # Display the annotated frame
-            cv2.imshow('Live Pill Detection - Align Pills', annotated_frame)
-            frame_to_count = frame.copy() # Store the last good frame
+            cv2.imshow('Align Pills Now', annotated_frame)
+            frame_to_process = frame.copy()
 
-            # Wait 1ms for a key press (or refresh the frame)
-            # If 'q' is pressed, break the loop early
             if cv2.waitKey(1) & 0xFF == ord('q'):
-                print("[Live View] User pressed 'q'. Capturing now.")
                 break
 
-        # --- Capture and Detection ---
-        if frame_to_count is None:
-             print("[Camera] Could not capture a valid frame during live view.")
-             return jsonify({"error": "Failed to capture image during live view"}), 500
+        # Phase B: Capture & Process
+        if frame_to_process is None:
+            return jsonify({"error": "No frame captured"}), 500
         
-        # Run final detection on the captured frame
-        results = yolo_model(frame_to_count, verbose=False)
-        pill_count = len(results[0].boxes)
+        results = yolo_model(frame_to_process, verbose=False, conf=0.4)
         
-        # Optionally display the final count with bounding box for confirmation
-        final_annotated_frame = results[0].plot()
-        text = f'COUNT: {pill_count}'
-        cv2.putText(final_annotated_frame, text, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 2)
-        cv2.imshow('Final Count Result', final_annotated_frame)
-        cv2.waitKey(1000) # Show final result for 1 second
+        detections_list = []
+        total_count = 0
+        correct_count = 0
 
-        print(f"[YOLO] Detected {pill_count} pills.")
-        return jsonify({"pill_count": pill_count})
+        for result in results:
+            for box in result.boxes:
+                total_count += 1
+                
+                # Get Coords
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                h, w, _ = frame_to_process.shape
+                x1, y1 = max(0, x1), max(0, y1)
+                x2, y2 = min(w, x2), min(h, y2)
+                
+                # Crop & Classify
+                pill_crop = frame_to_process[y1:y2, x1:x2]
+                detected_name, confidence = identify_pill_crop(pill_crop)
+                
+                # Check Match
+                is_correct = (expected_med in detected_name.lower()) if expected_med else True
+                
+                if is_correct:
+                    correct_count += 1
+                
+                # Visuals
+                color = (0, 255, 0) if is_correct else (0, 0, 255)
+                cv2.rectangle(frame_to_process, (x1, y1), (x2, y2), color, 2)
+                cv2.putText(frame_to_process, f"{detected_name} ({confidence:.2f})", 
+                           (x1, y1-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+
+                detections_list.append({
+                    "id": total_count,
+                    "name": detected_name,
+                    "confidence": f"{confidence:.2f}",
+                    "match": is_correct
+                })
+
+        # Phase C: Show Result
+        cv2.imshow('Final Analysis', frame_to_process)
+        cv2.waitKey(2000) 
+        
+        status = "success"
+        if total_count == 0:
+            status = "failed"
+        elif correct_count < total_count:
+            status = "warning"
+
+        response = {
+            "status": status,
+            "total_count": total_count,
+            "correct_count": correct_count,
+            "details": detections_list
+        }
+        
+        print(f"✅ Result: {response}")
+        return jsonify(response)
 
     except Exception as e:
-        print(f"[YOLO ERROR] {e}")
-        return jsonify({"error": f"YOLO detection failed: {e}"}), 500
+        print(f"❌ Error during scan: {e}")
+        return jsonify({"error": str(e)}), 500
 
     finally:
-        # --- Cleanup ---
         cap.release()
-        cv2.destroyAllWindows() # Close all OpenCV windows when done
-        print("[Cleanup] Webcam released and windows closed.")
+        cv2.destroyAllWindows()
 
-# === Run Server ===
+
 if __name__ == '__main__':
-    # ... your server run configuration ...
     app.run(host='0.0.0.0', port=5000, debug=True)

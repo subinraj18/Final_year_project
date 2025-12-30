@@ -4,11 +4,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:pill_project/UI/DailyMedicationTrackerScreen.dart';
 import 'package:pill_project/authentication/getstarted.dart';
 import 'package:intl/intl.dart';
 
-const String SERVER_URL = 'http://10.78.197.51:5000';
+// Update this to your server IP
+const String SERVER_URL = 'http://192.168.1.5:5000'; 
 
 // ============================================================================
 // MAIN SCREEN
@@ -32,9 +32,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
 
-  // ----------------------------------------------------------------------------
-  // INITIALIZATION
-  // ----------------------------------------------------------------------------
   @override
   void initState() {
     super.initState();
@@ -55,349 +52,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
   }
 
   // ----------------------------------------------------------------------------
-  // MEDICATION SELECTION DIALOG
+  // NEW: GENERAL SCANNING (No manual selection)
   // ----------------------------------------------------------------------------
-  Future<void> _showMedicationSelectionDialog(
-      List<QueryDocumentSnapshot> medications) async {
-    final selected = await showDialog<QueryDocumentSnapshot>(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 400),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.2),
-                blurRadius: 20,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Dialog Header
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF6366F1),
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(24),
-                    topRight: Radius.circular(24),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.medication,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        'Select Medication to Scan',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                          fontFamily: GoogleFonts.inter().fontFamily,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // Medications List
-              Container(
-                constraints: const BoxConstraints(maxHeight: 400),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.all(16),
-                  itemCount: medications.length,
-                  itemBuilder: (context, index) {
-                    final med = medications[index];
-                    final data = med.data() as Map<String, dynamic>;
-                    return _buildMedicationSelectCard(med, data);
-                  },
-                ),
-              ),
-              // Cancel Button
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: const Color(0xFF6B7280),
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: GoogleFonts.inter().fontFamily,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    if (selected != null) {
-      _startPillScanning(selected);
-    }
-  }
-
-  // ----------------------------------------------------------------------------
-  // UI BUILDERS
-  // ----------------------------------------------------------------------------
-  Widget _buildMedicationSelectCard(
-      QueryDocumentSnapshot med, Map<String, dynamic> data) {
-    return GestureDetector(
-      onTap: () => Navigator.pop(context, med),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF9FAFB),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: const Color(0xFF6366F1).withOpacity(0.2),
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6366F1).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(
-                Icons.medication_rounded,
-                color: Color(0xFF6366F1),
-                size: 24,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    data['name'] ?? 'Unknown',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF1F2937),
-                      fontFamily: GoogleFonts.inter().fontFamily,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Dosage: ${data['dosage'] ?? 'N/A'}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: const Color(0xFF6B7280),
-                      fontFamily: GoogleFonts.inter().fontFamily,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(
-              Icons.arrow_forward_ios_rounded,
-              color: Color(0xFF6366F1),
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMedicationCard(Map<String, dynamic> data, bool isTablet) {
-    final schedule = List<String>.from(data['schedule'] ?? []);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.95),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Medication Header
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF6366F1).withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(
-                  Icons.medication_rounded,
-                  color: Color(0xFF6366F1),
-                  size: 28,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      data['name'] ?? 'Unknown',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF1F2937),
-                        fontFamily: GoogleFonts.inter().fontFamily,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      data['dosage'] ?? 'N/A',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: const Color(0xFF6B7280),
-                        fontFamily: GoogleFonts.inter().fontFamily,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          // Food Relation
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF9FAFB),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.restaurant,
-                  color: Color(0xFF6366F1),
-                  size: 18,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  data['food_relation'] ?? 'N/A',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF1F2937),
-                    fontFamily: GoogleFonts.inter().fontFamily,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Schedule
-          if (schedule.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(
-              'Schedule',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: const Color(0xFF6B7280),
-                fontFamily: GoogleFonts.inter().fontFamily,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: schedule.map((time) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF6366F1).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFF6366F1).withOpacity(0.3),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.access_time,
-                        color: Color(0xFF6366F1),
-                        size: 14,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        time,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF6366F1),
-                          fontFamily: GoogleFonts.inter().fontFamily,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  // ----------------------------------------------------------------------------
-  // PILL SCANNING
-  // ----------------------------------------------------------------------------
-  Future<void> _startPillScanning(QueryDocumentSnapshot medication) async {
-    final data = medication.data() as Map<String, dynamic>;
-    final medName = data['name'] ?? 'Unknown';
-    final dosageStr = data['dosage'] ?? '1 tablet';
-
-    // Extract number from dosage string (e.g., "2 tablets" -> 2)
-    final expectedCount = int.tryParse(dosageStr.split(' ').first) ?? 1;
-
+  void _startGeneralScanning() {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) => PillScanningDialog(
-        medicationName: medName,
-        expectedCount: expectedCount,
+      builder: (context) => SmartPillScanningDialog(
         patientId: widget.patientId,
-        medicationId: medication.id,
       ),
     );
   }
@@ -418,9 +80,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
               child: const Text("Cancel"),
             ),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color.fromARGB(255, 255, 44, 44),
-              ),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text("Logout"),
             ),
@@ -466,17 +126,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
         ),
         centerTitle: true,
         actions: [
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.2),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: IconButton(
-              icon: const Icon(Icons.logout, color: Colors.white),
-              tooltip: "Logout",
-              onPressed: _handleLogout,
-            ),
+          IconButton(
+            icon: const Icon(Icons.logout, color: Colors.white),
+            onPressed: _handleLogout,
           ),
         ],
       ),
@@ -486,80 +138,53 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
               .collection('patients')
               .doc(widget.patientId)
               .collection('medications')
-              .orderBy('timestamp', descending: true)
               .snapshots(),
           builder: (context, snapshot) {
-            // Loading State
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              );
+              return const Center(child: CircularProgressIndicator(color: Colors.white));
             }
-
-            // Error State
             if (snapshot.hasError) {
-              return Center(
-                child: Text(
-                  'Error: ${snapshot.error}',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontFamily: GoogleFonts.inter().fontFamily,
-                  ),
-                ),
-              );
+              return Center(child: Text('Error: ${snapshot.error}'));
             }
 
             final medications = snapshot.data?.docs ?? [];
 
             return SingleChildScrollView(
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isTablet ? screenWidth * 0.05 : 24.0,
-                  vertical: 20.0,
-                ),
-                child: FadeTransition(
-                  opacity: _fadeAnimation,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(height: screenHeight * 0.02),
+              padding: EdgeInsets.symmetric(
+                horizontal: isTablet ? screenWidth * 0.05 : 24.0,
+                vertical: 20.0,
+              ),
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildPatientInfoCard(medications.length),
+                    const SizedBox(height: 24),
 
-                      // Patient Info Card
-                      _buildPatientInfoCard(medications.length, isTablet),
+                    // NEW: Smart Scan Button (Replaces Medication Select)
+                    _buildScanPillsButton(),
 
-                      const SizedBox(height: 24),
-
-                      // Scan Pills Button
-                      if (medications.isNotEmpty)
-                        _buildScanPillsButton(medications),
-
-                      const SizedBox(height: 24),
-
-                      // Medications Header
-                      Text(
-                        'Medications',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          fontFamily: GoogleFonts.poppins().fontFamily,
-                        ),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Medications',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        fontFamily: GoogleFonts.poppins().fontFamily,
                       ),
-
-                      const SizedBox(height: 16),
-
-                      // Medications List
-                      if (medications.isEmpty)
-                        _buildEmptyMedicationsState()
-                      else
-                        ...medications.map((doc) {
-                          final data = doc.data() as Map<String, dynamic>;
-                          return _buildMedicationCard(data, isTablet);
-                        }).toList(),
-
-                      const SizedBox(height: 40),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (medications.isEmpty)
+                      _buildEmptyMedicationsState()
+                    else
+                      ...medications.map((doc) {
+                        final data = doc.data() as Map<String, dynamic>;
+                        return _buildMedicationCard(data);
+                      }).toList(),
+                    const SizedBox(height: 40),
+                  ],
                 ),
               ),
             );
@@ -569,14 +194,12 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
     );
   }
 
-  Widget _buildPatientInfoCard(int medicationCount, bool isTablet) {
+  Widget _buildPatientInfoCard(int medicationCount) {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
@@ -589,19 +212,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
       ),
       child: Row(
         children: [
-          Container(
-            height: 70,
-            width: 70,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Icon(
-              Icons.person_rounded,
-              size: 40,
-              color: Colors.white,
-            ),
-          ),
+          const Icon(Icons.person_rounded, size: 40, color: Colors.white),
           const SizedBox(width: 20),
           Expanded(
             child: Column(
@@ -609,43 +220,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
               children: [
                 Text(
                   widget.patientName,
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                    fontFamily: GoogleFonts.poppins().fontFamily,
-                  ),
+                  style: GoogleFonts.poppins(
+                      fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white),
                 ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.medication,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '$medicationCount Medications',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                          fontFamily: GoogleFonts.inter().fontFamily,
-                        ),
-                      ),
-                    ],
-                  ),
+                Text(
+                  '$medicationCount Active Medications',
+                  style: GoogleFonts.inter(
+                      fontSize: 14, color: Colors.white.withOpacity(0.9)),
                 ),
               ],
             ),
@@ -655,16 +236,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
     );
   }
 
-  Widget _buildScanPillsButton(List<QueryDocumentSnapshot> medications) {
+  Widget _buildScanPillsButton() {
     return GestureDetector(
-      onTap: () => _showMedicationSelectionDialog(medications),
+      onTap: _startGeneralScanning, // Calls the new smart scan
       child: Container(
         height: 70,
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFF10B981), Color(0xFF059669)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
           ),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
@@ -678,28 +257,40 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(
-                Icons.camera_alt_rounded,
-                color: Colors.white,
-                size: 24,
-              ),
-            ),
+            const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 28),
             const SizedBox(width: 16),
             Text(
-              'Scan Pills',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-                fontFamily: GoogleFonts.inter().fontFamily,
-              ),
+              'Scan to Verify Dose',
+              style: GoogleFonts.inter(
+                  fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMedicationCard(Map<String, dynamic> data) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ListTile(
+        contentPadding: const EdgeInsets.all(16),
+        leading: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF6366F1).withOpacity(0.1),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Icon(Icons.medication, color: Color(0xFF6366F1)),
+        ),
+        title: Text(data['name'] ?? 'Unknown', style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Dosage: ${data['dosage']}'),
+            if (data['schedule'] != null)
+              Text('Schedule: ${(data['schedule'] as List).join(", ")}'),
           ],
         ),
       ),
@@ -708,396 +299,295 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
 
   Widget _buildEmptyMedicationsState() {
     return Container(
-      padding: const EdgeInsets.all(40),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.95),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        children: [
-          const Icon(
-            Icons.medication_outlined,
-            size: 64,
-            color: Color(0xFF6B7280),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'No medications added yet',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF6B7280),
-              fontFamily: GoogleFonts.inter().fontFamily,
-            ),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: const Center(child: Text("No medications found.")),
     );
   }
 }
-
 // ============================================================================
-// PILL SCANNING DIALOG
+// NEW: SMART PILL SCANNING DIALOG (Auto-Verify & Notify Caretaker)
 // ============================================================================
-class PillScanningDialog extends StatefulWidget {
-  final String medicationName;
-  final int expectedCount;
+class SmartPillScanningDialog extends StatefulWidget {
   final String patientId;
-  final String medicationId;
 
-  const PillScanningDialog({
-    super.key,
-    required this.medicationName,
-    required this.expectedCount,
-    required this.patientId,
-    required this.medicationId,
-  });
+  const SmartPillScanningDialog({super.key, required this.patientId});
 
   @override
-  State<PillScanningDialog> createState() => _PillScanningDialogState();
+  State<SmartPillScanningDialog> createState() => _SmartPillScanningDialogState();
 }
 
-class _PillScanningDialogState extends State<PillScanningDialog> {
-  bool _isScanning = false;
-  String _message = 'Ready to scan pills';
+class _SmartPillScanningDialogState extends State<SmartPillScanningDialog> {
+  bool _isScanning = true;
+  String _statusMessage = 'Initializing Hardware...';
+  
+  // Results
+  String? _identifiedName;
   int? _detectedCount;
-  bool _isSuccess = false;
-  bool _isError = false;
+  
+  // Verification States
+  bool _isMedFoundInDB = false;
+  bool _isTimeValid = false;
+  bool _isDosageCorrect = false;
+  String? _scheduleError;
 
   @override
   void initState() {
     super.initState();
-    _startScanning();
+    _performSmartScan();
   }
 
-  // ----------------------------------------------------------------------------
-  // UTILITY: Find Closest Scheduled Time
-  // ----------------------------------------------------------------------------
-  String _findClosestScheduledTime(
-      List<String> scheduleTimes, TimeOfDay currentTime) {
-    if (scheduleTimes.isEmpty) return '';
-
-    int currentMinutes = currentTime.hour * 60 + currentTime.minute;
-    String closestTime = scheduleTimes[0];
-    int minDifference = 24 * 60; // Maximum possible difference in a day
-
-    print('🔍 Finding closest time to ${currentTime.hour}:${currentTime.minute} ($currentMinutes minutes)');
-
-    for (String timeStr in scheduleTimes) {
-      try {
-        // Parse time string - handle both "9:00 AM" and "09:00 AM" formats
-        timeStr = timeStr.trim();
-
-        // Split by colon
-        int colonIndex = timeStr.indexOf(':');
-        if (colonIndex == -1) continue;
-
-        String hourStr = timeStr.substring(0, colonIndex).trim();
-        String rest = timeStr.substring(colonIndex + 1).trim();
-
-        int hour = int.parse(hourStr);
-        int minute = 0;
-
-        // Extract minute and AM/PM
-        bool isPM = rest.toUpperCase().contains('PM');
-        bool isAM = rest.toUpperCase().contains('AM');
-
-        if (isPM || isAM) {
-          // Extract just the minute part (first 2 characters)
-          String minuteStr = rest.replaceAll(RegExp(r'[^0-9]'), '').trim();
-          if (minuteStr.length >= 2) {
-            minute = int.parse(minuteStr.substring(0, 2));
-          }
-
-          // Convert to 24-hour format
-          if (isPM && hour != 12) {
-            hour += 12;
-          } else if (isAM && hour == 12) {
-            hour = 0;
-          }
-        } else {
-          // No AM/PM, just extract minute
-          minute = int.parse(rest.split(' ')[0]);
-        }
-
-        int scheduledMinutes = hour * 60 + minute;
-        int difference = (scheduledMinutes - currentMinutes).abs();
-
-        print('   Time: $timeStr -> $hour:$minute ($scheduledMinutes minutes) | Diff: $difference');
-
-        if (difference < minDifference) {
-          minDifference = difference;
-          closestTime = timeStr;
-        }
-      } catch (e) {
-        print('❌ Error parsing time "$timeStr": $e');
-      }
-    }
-
-    print('✅ Closest time selected: $closestTime (difference: $minDifference minutes)');
-    return closestTime;
-  }
-
-  // ----------------------------------------------------------------------------
-  // SCANNING LOGIC
-  // ----------------------------------------------------------------------------
-  Future<void> _startScanning() async {
-    setState(() {
-      _isScanning = true;
-      _message = 'Activating camera and counting pills...';
-    });
-
+  Future<void> _performSmartScan() async {
     try {
+      setState(() => _statusMessage = 'Scanning pills...');
+      
+      // 1. SCAN HARDWARE
       final response = await http.post(
-        Uri.parse('$SERVER_URL/count_pills'),
+        Uri.parse('$SERVER_URL/scan_medication'),
         headers: {'Content-Type': 'application/json'},
-      );
+        body: json.encode({'expected_medication': ''}),
+      ).timeout(const Duration(seconds: 10));
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-
-        if (data.containsKey('error')) {
-          setState(() {
-            _isError = true;
-            _message = 'Server Error: ${data['error']}';
-          });
-          return;
-        }
-
-        int count = data['pill_count'] ?? 0;
-        setState(() {
-          _detectedCount = count;
-        });
-
-        // Check if count matches expected dosage
-        if (count == widget.expectedCount) {
-          // SUCCESS - Save to Firestore
-          await _saveMedicationLog(count);
-          
-          setState(() {
-            _isSuccess = true;
-            _message = '✅ Perfect!\nDetected: $count pills\nMatches required dosage!';
-          });
-        } else {
-          // MISMATCH
-          setState(() {
-            _isError = true;
-            _message =
-                '❌ Mismatch!\nDetected: $count pills\nRequired: ${widget.expectedCount} pills\n\nPlease recount and try again.';
-          });
-        }
-      } else {
-        setState(() {
-          _isError = true;
-          _message = 'Server error: Status ${response.statusCode}';
-        });
+      if (response.statusCode != 200) {
+        throw Exception('Hardware Error: ${response.statusCode}');
       }
+
+      final data = json.decode(response.body);
+      final details = data['details'] as List;
+
+      if (details.isEmpty) {
+        setState(() {
+          _isScanning = false;
+          _statusMessage = '❌ No pills detected in the box.';
+        });
+        return;
+      }
+
+      // Assume the most common pill found is the intended one
+      final String detectedName = details[0]['name'];
+      final int count = data['total_count'];
+
+      setState(() {
+        _identifiedName = detectedName;
+        _detectedCount = count;
+        _statusMessage = 'Identified: $detectedName ($count)\nVerifying Schedule...';
+      });
+
+      // 2. VERIFY WITH FIRESTORE
+      await _verifyPillContext(detectedName, count);
+
     } catch (e) {
       setState(() {
-        _isError = true;
-        _message = '❌ Connection Error\n$e\n\nCheck: $SERVER_URL';
-      });
-    } finally {
-      setState(() {
         _isScanning = false;
+        _statusMessage = '❌ Error: $e';
       });
     }
   }
 
-  // ----------------------------------------------------------------------------
-  // SAVE MEDICATION LOG
-  // ----------------------------------------------------------------------------
-  Future<void> _saveMedicationLog(int pillCount) async {
+  Future<void> _verifyPillContext(String pillName, int count) async {
     try {
-      // Get medication details
-      final medicationDoc = await FirebaseFirestore.instance
+      // Get all meds for this patient
+      final snapshot = await FirebaseFirestore.instance
           .collection('patients')
           .doc(widget.patientId)
           .collection('medications')
-          .doc(widget.medicationId)
           .get();
 
-      if (!medicationDoc.exists) return;
+      QueryDocumentSnapshot? matchedMed;
 
-      final medicationData = medicationDoc.data()!;
-      final scheduleTimes = List<String>.from(medicationData['schedule'] ?? []);
+      // Fuzzy Search for Medication Name
+      for (var doc in snapshot.docs) {
+        final dbName = (doc['name'] as String).toLowerCase();
+        if (dbName.contains(pillName.toLowerCase()) || pillName.toLowerCase().contains(dbName)) {
+          matchedMed = doc;
+          break;
+        }
+      }
 
-      // Find closest scheduled time
-      final currentTime = TimeOfDay.now();
-      final closestTime = _findClosestScheduledTime(scheduleTimes, currentTime);
+      if (matchedMed == null) {
+        setState(() {
+          _isScanning = false;
+          _isMedFoundInDB = false;
+          _statusMessage = '⚠ Warning: "$pillName" is not in your prescription list.';
+        });
+        return;
+      }
 
-      // Save to daily_medication_logs
+      _isMedFoundInDB = true;
+      final medData = matchedMed.data() as Map<String, dynamic>;
+      
+      // Check Dosage
+      final dosageStr = medData['dosage'].toString();
+      final requiredCount = int.tryParse(dosageStr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1;
+      _isDosageCorrect = (count == requiredCount);
+
+      // Check Schedule (Time Window: +/- 30 mins)
+      final scheduleList = List<String>.from(medData['schedule'] ?? []);
+      
+      // --- FIX: Get the ACTUAL matched time string (e.g. "8:00 AM") ---
+      final matchedTimeStr = _getMatchedScheduleTime(scheduleList);
+      _isTimeValid = matchedTimeStr != null;
+
+      // Final Status Logic
+      setState(() => _isScanning = false);
+
+      if (_isTimeValid && _isDosageCorrect) {
+        _statusMessage = '✅ Verified! Taking $pillName...';
+        
+        // --- FIX: Pass the matched time to the DB update function ---
+        await _markMedicationAsTaken(matchedMed, count, matchedTimeStr!);
+        
+        setState(() => _statusMessage = '✅ Success! Caretaker Notified.');
+
+      } else if (!_isTimeValid) {
+        _statusMessage = '⛔ STOP: $pillName is not scheduled for now.\n$_scheduleError';
+      } else if (!_isDosageCorrect) {
+        _statusMessage = '⚠ Wrong Dosage: Detected $count, but you need $requiredCount.';
+      }
+
+    } catch (e) {
+      setState(() {
+        _isScanning = false;
+        _statusMessage = 'Database Error: $e';
+      });
+    }
+  }
+
+  // --- UPDATED: Save scheduled_time to DB ---
+  Future<void> _markMedicationAsTaken(QueryDocumentSnapshot medDoc, int count, String scheduledTime) async {
+    try {
+      // 1. Update Medication Status (Triggers Notification)
+      await medDoc.reference.update({
+        'last_taken': true,
+        'last_taken_timestamp': FieldValue.serverTimestamp(),
+      });
+
+      // 2. Add to Daily Logs (Triggers Tracker Checkbox)
       await FirebaseFirestore.instance
           .collection('patients')
           .doc(widget.patientId)
           .collection('daily_medication_logs')
           .add({
-        'medication_name': widget.medicationName,
-        'medication_id': widget.medicationId,
-        'scheduled_time': closestTime,
+        'medication_name': medDoc['name'],
+        'medication_id': medDoc.id,
+        'pill_count': count,
+        'scheduled_time': scheduledTime, // <--- CRITICAL FIX: Saves "8:00 AM"
+        'status': 'taken_verified',
+        'timestamp': FieldValue.serverTimestamp(),
         'taken_time': DateFormat('h:mm a').format(DateTime.now()),
         'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        'pill_count': pillCount,
-        'status': 'taken',
-        'timestamp': FieldValue.serverTimestamp(),
       });
+      
+      print("✅ Database updated with scheduled_time: $scheduledTime");
 
-      // Update medication document with last_taken info
-      await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .collection('medications')
-          .doc(widget.medicationId)
-          .update({
-        'last_taken': true,
-        'last_taken_time': FieldValue.serverTimestamp(),
-      });
-
-      print('✅ Medication log saved successfully');
     } catch (e) {
-      print('❌ Error saving medication log: $e');
+      print("Error updating DB: $e");
     }
   }
 
-  // ----------------------------------------------------------------------------
-  // BUILD UI
-  // ----------------------------------------------------------------------------
+  // --- UPDATED: Returns the time string instead of just bool ---
+  String? _getMatchedScheduleTime(List<String> scheduleTimes) {
+    if (scheduleTimes.isEmpty) {
+      _scheduleError = "No schedule set.";
+      return null;
+    }
+
+    final now = TimeOfDay.now();
+    final nowMinutes = now.hour * 60 + now.minute;
+
+    for (String timeStr in scheduleTimes) {
+      final parsedTime = _parseTime(timeStr);
+      if (parsedTime == null) continue;
+
+      final scheduledMinutes = parsedTime.hour * 60 + parsedTime.minute;
+      final diff = (scheduledMinutes - nowMinutes).abs();
+
+      // +/- 30 Minutes Window
+      if (diff <= 30) {
+        return timeStr; // Return the exact string from the array
+      }
+    }
+
+    _scheduleError = "Next dose: ${scheduleTimes.join(", ")}";
+    return null;
+  }
+
+  TimeOfDay? _parseTime(String s) {
+    try {
+      s = s.trim().toUpperCase();
+      final isPm = s.contains('PM');
+      final clean = s.replaceAll(RegExp(r'[^0-9:]'), '');
+      final parts = clean.split(':');
+      int h = int.parse(parts[0]);
+      int m = int.parse(parts[1]);
+
+      if (isPm && h != 12) h += 12;
+      if (!isPm && h == 12 && s.contains('AM')) h = 0;
+
+      return TimeOfDay(hour: h, minute: m);
+    } catch (e) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: Colors.transparent,
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.2),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Icon
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: _isSuccess
-                    ? const Color(0xFF10B981).withOpacity(0.1)
-                    : _isError
-                        ? const Color(0xFFEF4444).withOpacity(0.1)
-                        : const Color(0xFF6366F1).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                _isSuccess
-                    ? Icons.check_circle_rounded
-                    : _isError
-                        ? Icons.error_rounded
-                        : Icons.camera_alt_rounded,
-                color: _isSuccess
-                    ? const Color(0xFF10B981)
-                    : _isError
-                        ? const Color(0xFFEF4444)
-                        : const Color(0xFF6366F1),
-                size: 48,
-              ),
+            Icon(
+              _isScanning ? Icons.camera_alt : (_isTimeValid && _isDosageCorrect ? Icons.check_circle : Icons.warning_amber_rounded),
+              size: 50,
+              color: _isScanning ? Colors.blue : (_isTimeValid && _isDosageCorrect ? Colors.green : Colors.orange),
             ),
-
+            const SizedBox(height: 20),
+            
+            Text(
+              _statusMessage,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            
             const SizedBox(height: 20),
 
-            // Medication Name
-            Text(
-              widget.medicationName,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF1F2937),
-                fontFamily: GoogleFonts.poppins().fontFamily,
-              ),
-            ),
-
-            const SizedBox(height: 8),
-
-            Text(
-              'Expected: ${widget.expectedCount} pills',
-              style: TextStyle(
-                fontSize: 14,
-                color: const Color(0xFF6B7280),
-                fontFamily: GoogleFonts.inter().fontFamily,
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // Loading or Result
-            if (_isScanning)
-              const CircularProgressIndicator(
-                color: Color(0xFF6366F1),
-              ),
-
-            if (!_isScanning)
+            if (!_isScanning && _identifiedName != null)
               Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _isSuccess
-                      ? const Color(0xFF10B981).withOpacity(0.1)
-                      : _isError
-                          ? const Color(0xFFEF4444).withOpacity(0.1)
-                          : const Color(0xFFF9FAFB),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  _message,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: _isSuccess
-                        ? const Color(0xFF10B981)
-                        : _isError
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFF1F2937),
-                    fontFamily: GoogleFonts.inter().fontFamily,
-                  ),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(10)),
+                child: Column(
+                  children: [
+                    _buildCheckRow("Medication: $_identifiedName", _isMedFoundInDB),
+                    _buildCheckRow("Dosage Count: $_detectedCount", _isDosageCorrect),
+                    _buildCheckRow("Time Schedule", _isTimeValid),
+                  ],
                 ),
               ),
 
-            const SizedBox(height: 24),
-
-            // Close Button
-            if (!_isScanning)
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _isSuccess
-                        ? const Color(0xFF10B981)
-                        : const Color(0xFF6366F1),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: Text(
-                    _isSuccess ? 'Done' : 'Close',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: GoogleFonts.inter().fontFamily,
-                    ),
-                  ),
-                ),
-              ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text("Close"),
+            )
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildCheckRow(String label, bool isValid) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(isValid ? Icons.check : Icons.close, color: isValid ? Colors.green : Colors.red, size: 16),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
+        ],
       ),
     );
   }

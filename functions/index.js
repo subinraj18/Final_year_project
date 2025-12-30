@@ -281,3 +281,152 @@ exports.checkMissedDoses = onSchedule("every 30 minutes", async (event) => {
     throw err;
   }
 });
+/**
+ * 4. TWILIO CALL: Runs EVERY MINUTE to check for doses due RIGHT NOW.
+ * reads Name, Dosage, AND Food Instructions (Before/After Food).
+ */
+exports.checkMedicationsAndCall = onSchedule({
+  schedule: "every 1 minutes",
+  timeZone: "Asia/Kolkata",
+}, async (event) => {
+  // 1. Get current time in '10:15 AM' format to match your Flutter app's format
+  const now = moment().tz("Asia/Kolkata");
+  const currentTimeString = now.format("h:mm A");
+
+  log(`Checking for Twilio calls at: ${currentTimeString}`);
+
+  try {
+    // 2. Query all medications scheduled for this exact time
+    const querySnapshot = await admin.firestore()
+        .collectionGroup("medications")
+        .where("schedule", "array-contains", currentTimeString)
+        .get();
+
+    if (querySnapshot.empty) {
+      return null;
+    }
+
+    // 3. Loop through matching medications
+    const promises = querySnapshot.docs.map(async (medDoc) => {
+      const medData = medDoc.data();
+      
+      // Extract data matching your 'add_medication.dart' structure
+      const medName = medData.name || "your medication";
+      const dosage = medData.dosage || "the prescribed dose";
+      const foodInstruction = medData.food_relation || ""; // e.g. "After Food"
+
+      // Get Parent Patient Document
+      const patientDocRef = medDoc.ref.parent.parent;
+      if (!patientDocRef) return;
+
+      const patientSnap = await patientDocRef.get();
+      const patientData = patientSnap.data();
+
+      const patientName = patientData.name || "Patient";
+      let patientPhone = patientData.phone;
+
+      if (!patientPhone) {
+        log(`No phone found for ${patientName}, skipping call.`);
+        return;
+      }
+
+      // Format number (Add +91 if missing, as per your previous logic)
+      if (!patientPhone.startsWith("+")) {
+        patientPhone = "+91" + patientPhone;
+      }
+
+      // 4. Trigger Twilio Call with FULL Audio Details
+      // The message constructs a sentence like:
+      // "Please take 1 tablet of Dolo 650 After Food."
+      log(`Calling ${patientName} for ${medName} (${dosage}, ${foodInstruction})`);
+      
+// 4. Trigger Twilio Call with Human-Like English Voice
+      return client.calls.create({
+        twiml: `<Response>
+                  <Say voice="Polly.Raveena" language="en-IN">
+                    Hello ${patientName}.
+                    It is time to take your medication.
+                    Please take ${dosage} of ${medName}.
+                    ${foodInstruction}.
+                    I repeat.
+                    Please take ${dosage} of ${medName} now.
+                    Thank you.
+                  </Say>
+                </Response>`,
+        to: patientPhone,
+        from: twilioNumber,
+      });
+    });
+
+    await Promise.all(promises);
+    return null;
+  } catch (err) {
+    error("Error in checkMedicationsAndCall:", err);
+    return null;
+  }
+});
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+
+// Initialize Gemini (Replace with your actual API Key)
+const genAI = new GoogleGenerativeAI("AIzaSyA_uhyssZuyJ_NXFtTQJ8SzUPvu0xa-nSc");
+
+/**
+ * 5. GEMINI HEALTH ANALYSIS: 
+ * Triggers when a new medical report is added.
+ * Reads the report -> Sends to Gemini -> Updates Patient Profile.
+ */
+exports.analyzeHealthReport = onDocumentCreated(
+  "patients/{patientId}/medical_reports/{reportId}",
+  async (event) => {
+    try {
+      const newReport = event.data.data();
+      const patientId = event.params.patientId;
+      const db = admin.firestore();
+
+      log(`Analyzing new health report for patient: ${patientId}`);
+
+      // 1. Fetch Patient Info (Age, Weight, etc.)
+      const patientDoc = await db.collection("patients").doc(patientId).get();
+      const pData = patientDoc.data();
+      
+      // 2. Prepare Prompt for Gemini
+      const prompt = `
+        You are a helpful medical assistant AI. Analyze the following patient data:
+        
+        Patient Profile:
+        - Age: ${pData.age}
+        - Gender: ${pData.gender || 'Not specified'}
+        - Weight: ${pData.weight} kg
+        
+        New Test Result (${newReport.type}):
+        "${newReport.values}"
+        
+        Task:
+        1. Is this result normal, high, or low?
+        2. Give 1 sentence of simple advice.
+        3. Keep the total response under 40 words.
+        4. Do NOT provide medical diagnosis, only general health context.
+      `;
+
+      // 3. Call Gemini
+      const model = genAI.getGenerativeModel({ model: "gemini-pro" });
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      const summary = response.text();
+
+      log(`Gemini Analysis: ${summary}`);
+
+      // 4. Update the Patient Document with the new Summary
+      await db.collection("patients").doc(patientId).update({
+        health_summary: summary,         // This is what the Flutter app displays
+        last_analysis_date: new Date()
+      });
+
+      return null;
+
+    } catch (err) {
+      error("Error in analyzeHealthReport:", err);
+      return null;
+    }
+  }
+);
