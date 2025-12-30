@@ -1,18 +1,14 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pill_project/authentication/getstarted.dart';
 import 'package:intl/intl.dart';
 
-// Update this to your server IP
-const String SERVER_URL = 'http://192.168.1.5:5000'; 
+// IMPORTANT: Import your new scan screen here
+import 'scanscreen.dart'; 
 
-// ============================================================================
-// MAIN SCREEN
-// ============================================================================
 class PatientDetailsScreen extends StatefulWidget {
   final String patientId;
   final String patientName;
@@ -49,19 +45,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
   void dispose() {
     _animationController.dispose();
     super.dispose();
-  }
-
-  // ----------------------------------------------------------------------------
-  // NEW: GENERAL SCANNING (No manual selection)
-  // ----------------------------------------------------------------------------
-  void _startGeneralScanning() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => SmartPillScanningDialog(
-        patientId: widget.patientId,
-      ),
-    );
   }
 
   // ----------------------------------------------------------------------------
@@ -162,7 +145,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
                     _buildPatientInfoCard(medications.length),
                     const SizedBox(height: 24),
 
-                    // NEW: Smart Scan Button (Replaces Medication Select)
+                    // --- NEW SCAN BUTTON ---
                     _buildScanPillsButton(),
 
                     const SizedBox(height: 24),
@@ -236,9 +219,18 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
     );
   }
 
+  // --- MODIFIED BUTTON ---
   Widget _buildScanPillsButton() {
     return GestureDetector(
-      onTap: _startGeneralScanning, // Calls the new smart scan
+      onTap: () {
+        // NAVIGATE DIRECTLY TO THE GEMINI SCAN SCREEN
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const PatientPillCountScreen(),
+          ),
+        );
+      },
       child: Container(
         height: 70,
         decoration: BoxDecoration(
@@ -302,293 +294,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen>
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
       child: const Center(child: Text("No medications found.")),
-    );
-  }
-}
-// ============================================================================
-// NEW: SMART PILL SCANNING DIALOG (Auto-Verify & Notify Caretaker)
-// ============================================================================
-class SmartPillScanningDialog extends StatefulWidget {
-  final String patientId;
-
-  const SmartPillScanningDialog({super.key, required this.patientId});
-
-  @override
-  State<SmartPillScanningDialog> createState() => _SmartPillScanningDialogState();
-}
-
-class _SmartPillScanningDialogState extends State<SmartPillScanningDialog> {
-  bool _isScanning = true;
-  String _statusMessage = 'Initializing Hardware...';
-  
-  // Results
-  String? _identifiedName;
-  int? _detectedCount;
-  
-  // Verification States
-  bool _isMedFoundInDB = false;
-  bool _isTimeValid = false;
-  bool _isDosageCorrect = false;
-  String? _scheduleError;
-
-  @override
-  void initState() {
-    super.initState();
-    _performSmartScan();
-  }
-
-  Future<void> _performSmartScan() async {
-    try {
-      setState(() => _statusMessage = 'Scanning pills...');
-      
-      // 1. SCAN HARDWARE
-      final response = await http.post(
-        Uri.parse('$SERVER_URL/scan_medication'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({'expected_medication': ''}),
-      ).timeout(const Duration(seconds: 10));
-
-      if (response.statusCode != 200) {
-        throw Exception('Hardware Error: ${response.statusCode}');
-      }
-
-      final data = json.decode(response.body);
-      final details = data['details'] as List;
-
-      if (details.isEmpty) {
-        setState(() {
-          _isScanning = false;
-          _statusMessage = '❌ No pills detected in the box.';
-        });
-        return;
-      }
-
-      // Assume the most common pill found is the intended one
-      final String detectedName = details[0]['name'];
-      final int count = data['total_count'];
-
-      setState(() {
-        _identifiedName = detectedName;
-        _detectedCount = count;
-        _statusMessage = 'Identified: $detectedName ($count)\nVerifying Schedule...';
-      });
-
-      // 2. VERIFY WITH FIRESTORE
-      await _verifyPillContext(detectedName, count);
-
-    } catch (e) {
-      setState(() {
-        _isScanning = false;
-        _statusMessage = '❌ Error: $e';
-      });
-    }
-  }
-
-  Future<void> _verifyPillContext(String pillName, int count) async {
-    try {
-      // Get all meds for this patient
-      final snapshot = await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .collection('medications')
-          .get();
-
-      QueryDocumentSnapshot? matchedMed;
-
-      // Fuzzy Search for Medication Name
-      for (var doc in snapshot.docs) {
-        final dbName = (doc['name'] as String).toLowerCase();
-        if (dbName.contains(pillName.toLowerCase()) || pillName.toLowerCase().contains(dbName)) {
-          matchedMed = doc;
-          break;
-        }
-      }
-
-      if (matchedMed == null) {
-        setState(() {
-          _isScanning = false;
-          _isMedFoundInDB = false;
-          _statusMessage = '⚠ Warning: "$pillName" is not in your prescription list.';
-        });
-        return;
-      }
-
-      _isMedFoundInDB = true;
-      final medData = matchedMed.data() as Map<String, dynamic>;
-      
-      // Check Dosage
-      final dosageStr = medData['dosage'].toString();
-      final requiredCount = int.tryParse(dosageStr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1;
-      _isDosageCorrect = (count == requiredCount);
-
-      // Check Schedule (Time Window: +/- 30 mins)
-      final scheduleList = List<String>.from(medData['schedule'] ?? []);
-      
-      // --- FIX: Get the ACTUAL matched time string (e.g. "8:00 AM") ---
-      final matchedTimeStr = _getMatchedScheduleTime(scheduleList);
-      _isTimeValid = matchedTimeStr != null;
-
-      // Final Status Logic
-      setState(() => _isScanning = false);
-
-      if (_isTimeValid && _isDosageCorrect) {
-        _statusMessage = '✅ Verified! Taking $pillName...';
-        
-        // --- FIX: Pass the matched time to the DB update function ---
-        await _markMedicationAsTaken(matchedMed, count, matchedTimeStr!);
-        
-        setState(() => _statusMessage = '✅ Success! Caretaker Notified.');
-
-      } else if (!_isTimeValid) {
-        _statusMessage = '⛔ STOP: $pillName is not scheduled for now.\n$_scheduleError';
-      } else if (!_isDosageCorrect) {
-        _statusMessage = '⚠ Wrong Dosage: Detected $count, but you need $requiredCount.';
-      }
-
-    } catch (e) {
-      setState(() {
-        _isScanning = false;
-        _statusMessage = 'Database Error: $e';
-      });
-    }
-  }
-
-  // --- UPDATED: Save scheduled_time to DB ---
-  Future<void> _markMedicationAsTaken(QueryDocumentSnapshot medDoc, int count, String scheduledTime) async {
-    try {
-      // 1. Update Medication Status (Triggers Notification)
-      await medDoc.reference.update({
-        'last_taken': true,
-        'last_taken_timestamp': FieldValue.serverTimestamp(),
-      });
-
-      // 2. Add to Daily Logs (Triggers Tracker Checkbox)
-      await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .collection('daily_medication_logs')
-          .add({
-        'medication_name': medDoc['name'],
-        'medication_id': medDoc.id,
-        'pill_count': count,
-        'scheduled_time': scheduledTime, // <--- CRITICAL FIX: Saves "8:00 AM"
-        'status': 'taken_verified',
-        'timestamp': FieldValue.serverTimestamp(),
-        'taken_time': DateFormat('h:mm a').format(DateTime.now()),
-        'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
-      });
-      
-      print("✅ Database updated with scheduled_time: $scheduledTime");
-
-    } catch (e) {
-      print("Error updating DB: $e");
-    }
-  }
-
-  // --- UPDATED: Returns the time string instead of just bool ---
-  String? _getMatchedScheduleTime(List<String> scheduleTimes) {
-    if (scheduleTimes.isEmpty) {
-      _scheduleError = "No schedule set.";
-      return null;
-    }
-
-    final now = TimeOfDay.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-
-    for (String timeStr in scheduleTimes) {
-      final parsedTime = _parseTime(timeStr);
-      if (parsedTime == null) continue;
-
-      final scheduledMinutes = parsedTime.hour * 60 + parsedTime.minute;
-      final diff = (scheduledMinutes - nowMinutes).abs();
-
-      // +/- 30 Minutes Window
-      if (diff <= 30) {
-        return timeStr; // Return the exact string from the array
-      }
-    }
-
-    _scheduleError = "Next dose: ${scheduleTimes.join(", ")}";
-    return null;
-  }
-
-  TimeOfDay? _parseTime(String s) {
-    try {
-      s = s.trim().toUpperCase();
-      final isPm = s.contains('PM');
-      final clean = s.replaceAll(RegExp(r'[^0-9:]'), '');
-      final parts = clean.split(':');
-      int h = int.parse(parts[0]);
-      int m = int.parse(parts[1]);
-
-      if (isPm && h != 12) h += 12;
-      if (!isPm && h == 12 && s.contains('AM')) h = 0;
-
-      return TimeOfDay(hour: h, minute: m);
-    } catch (e) {
-      return null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              _isScanning ? Icons.camera_alt : (_isTimeValid && _isDosageCorrect ? Icons.check_circle : Icons.warning_amber_rounded),
-              size: 50,
-              color: _isScanning ? Colors.blue : (_isTimeValid && _isDosageCorrect ? Colors.green : Colors.orange),
-            ),
-            const SizedBox(height: 20),
-            
-            Text(
-              _statusMessage,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-            
-            const SizedBox(height: 20),
-
-            if (!_isScanning && _identifiedName != null)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(10)),
-                child: Column(
-                  children: [
-                    _buildCheckRow("Medication: $_identifiedName", _isMedFoundInDB),
-                    _buildCheckRow("Dosage Count: $_detectedCount", _isDosageCorrect),
-                    _buildCheckRow("Time Schedule", _isTimeValid),
-                  ],
-                ),
-              ),
-
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text("Close"),
-            )
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCheckRow(String label, bool isValid) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Icon(isValid ? Icons.check : Icons.close, color: isValid ? Colors.green : Colors.red, size: 16),
-          const SizedBox(width: 8),
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
-        ],
-      ),
     );
   }
 }

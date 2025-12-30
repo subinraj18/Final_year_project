@@ -1,23 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
+import 'package:google_generative_ai/google_generative_ai.dart';
 
 // --- CONFIGURATION ---
-// IMPORTANT: Add YOUR LAPTOP'S CURRENT IP (e.g., 192.168.1.10) to this list.
-// The app will try these IPs in order until one connects.
-const List<String> SERVER_HOST_OPTIONS = [
-  '10.0.2.2',          // Default Android Emulator loopback
-  '192.168.1.10',      // <<== REPLACE with your laptop's main IP (e.g., 192.168.1.X)
-  '192.168.43.1',      // Common Android Hotspot gateway/server IP
-  '192.168.49.1',      // Another common Android/iOS Hotspot gateway IP
-  '192.168.0.10',      // Common LAN IP option 
-];
-const int SERVER_PORT = 5000;
-// --- SIMULATED DATA ---
+const String GEMINI_API_KEY = "AIzaSyCJCA133OFPKvNKz81s4j5yzlY5Sk7wH5M"; 
 const String MATCHED_MEDICATION_NAME = "Aspirin (Sample)";
 const int REQUIRED_DOSAGE = 2; 
-// ---------------------
+
+// Global variable to store camera descriptions
+List<CameraDescription> cameras = [];
 
 class PatientPillCountScreen extends StatefulWidget {
   const PatientPillCountScreen({super.key});
@@ -27,140 +22,223 @@ class PatientPillCountScreen extends StatefulWidget {
 }
 
 class _PatientPillCountScreenState extends State<PatientPillCountScreen> {
+  CameraController? _cameraController;
+  bool _isCameraInitialized = false;
   bool _isProcessing = false;
-  String _displayMessage = 'Ready to scan. Required dose: $REQUIRED_DOSAGE pills.';
-  String _currentWorkingUrl = ''; // Stores the successful URL for reuse
-  int? _pillCount;
+  bool _isCountingDown = false;
+  String _displayMessage = 'Ready. Tap "Start Scan" to begin.';
+  XFile? _capturedImage;
+  late final GenerativeModel _model;
+  Timer? _scanTimer;
+  int _countdown = 3;
 
   @override
   void initState() {
     super.initState();
-    _currentWorkingUrl = _getInitialUrl();
+    _initGemini();
+    _initializeCamera();
   }
 
-  // Use the last known good URL or start with the first option
-  String _getInitialUrl() {
-    return 'http://${SERVER_HOST_OPTIONS.first}:$SERVER_PORT';
+  void _initGemini() {
+    // We use the flash-latest model as it is fast and free-tier friendly
+    _model = GenerativeModel(
+      model: 'gemini-flash-latest',
+      apiKey: GEMINI_API_KEY,
+    );
   }
 
-  // --- Pill Counting Logic (Runs YOLO on the server) ---
-  Future<void> _performPillCount() async {
-    setState(() {
-      _isProcessing = true;
-      _displayMessage = 'Attempting connection...';
-      _pillCount = null;
-    });
-
-    String? successfulUrl;
-    
-    // 1. Try the last known working URL first (if available)
-    if (_currentWorkingUrl.isNotEmpty) {
-      if (await _tryConnectAndCount(_currentWorkingUrl)) {
-        successfulUrl = _currentWorkingUrl;
+  Future<void> _initializeCamera() async {
+    try {
+      if (cameras.isEmpty) {
+        cameras = await availableCameras();
       }
-    }
+      
+      if (cameras.isNotEmpty) {
+        final backCamera = cameras.firstWhere(
+          (camera) => camera.lensDirection == CameraLensDirection.back,
+          orElse: () => cameras.first,
+        );
 
-    // 2. If the current URL failed (or was empty), cycle through host options
-    if (successfulUrl == null) {
-      for (final host in SERVER_HOST_OPTIONS) {
-        final url = 'http://$host:$SERVER_PORT';
-        setState(() {
-          _displayMessage = 'Trying $host...';
-        });
-        if (await _tryConnectAndCount(url)) {
-          successfulUrl = url;
-          break;
+        _cameraController = CameraController(
+          backCamera, 
+          ResolutionPreset.medium, 
+          enableAudio: false,
+        );
+
+        await _cameraController!.initialize();
+        if (mounted) {
+          setState(() => _isCameraInitialized = true);
         }
+      } else {
+        setState(() => _displayMessage = "No camera found on device.");
       }
+    } catch (e) {
+      setState(() => _displayMessage = "Camera Error: $e");
     }
+  }
 
-    // 3. Process the result based on the successful connection
-    if (successfulUrl != null) {
-      // If successful, update the working URL and validate dosage
-      _currentWorkingUrl = successfulUrl;
-      final result = await _fetchCountAndValidate(successfulUrl);
-      setState(() {
-        _displayMessage = result;
-      });
-    } else {
-      // If all attempts failed
-      setState(() {
-        _displayMessage = '❌ Connection Failed. Cannot reach server on any known IP. Check firewall/hotspot.';
-      });
-    }
+  @override
+  void dispose() {
+    _cameraController?.dispose();
+    _scanTimer?.cancel();
+    super.dispose();
+  }
 
+  // --- LOGIC: Start 3 Second Timer & Capture ---
+  void _startAutoCapture() {
     setState(() {
-      _isProcessing = false;
+      _isCountingDown = true;
+      _displayMessage = "Hold steady...";
+      _countdown = 3;
+      _capturedImage = null; 
+    });
+
+    _scanTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (_countdown > 1) {
+        setState(() => _countdown--);
+      } else {
+        timer.cancel();
+        await _captureAndAnalyze();
+      }
     });
   }
 
-  // Helper to attempt connection without validation logic
-  Future<bool> _tryConnectAndCount(String url) async {
-    try {
-      final response = await http.post(
-        Uri.parse('$url/count_pills'),
-        headers: {'Content-Type': 'application/json'},
-      ).timeout(const Duration(seconds: 3)); // Short timeout to quickly cycle IPs
+  Future<void> _captureAndAnalyze() async {
+    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
 
-      // If the server responds, even with an error code (404/500), the connection is good.
-      return response.statusCode != 0; 
-    } catch (_) {
-      // Connection failed (timeout, refused, etc.)
-      return false;
+    try {
+      setState(() {
+        _isCountingDown = false;
+        _isProcessing = true;
+        _displayMessage = "Capturing...";
+      });
+
+      // 1. Capture the Frame
+      final XFile image = await _cameraController!.takePicture();
+      
+      setState(() {
+        _capturedImage = image;
+        _displayMessage = "Analyzing...";
+      });
+
+      // 2. Send to Gemini
+      await _analyzeImage(File(image.path));
+
+    } catch (e) {
+      setState(() {
+        _isProcessing = false;
+        _displayMessage = "Capture Failed: $e";
+      });
     }
   }
 
-  // Helper to fetch count and perform final validation
-  Future<String> _fetchCountAndValidate(String url) async {
+  Future<void> _analyzeImage(File imageFile) async {
     try {
-      final response = await http.post(
-        Uri.parse('$url/count_pills'),
-        headers: {'Content-Type': 'application/json'},
+      final imageBytes = await imageFile.readAsBytes();
+
+      // --- UPDATED PROMPT FOR COLOR/SHAPE OR "Not Detected" ---
+      final prompt = TextPart(
+        """
+        Analyze this image strictly. Return a JSON object with these fields:
+        
+        1. 'is_pill' (boolean): True if ANY pill/capsule/tablet is visible. False otherwise.
+        2. 'count' (integer): The exact number of pills.
+        3. 'description' (string): 
+           - IF pills are found: Describe ONLY the Color and Shape (e.g., "White Round", "Blue Oval").
+           - IF NO pills are found: Return exactly the string "Pill not detected".
+
+        Return ONLY the JSON. No markdown.
+        """
       );
 
-      final data = json.decode(response.body);
-      
-      if (response.statusCode != 200 || data.containsKey('error')) {
-        return 'Server Error: ${data['error'] ?? 'HTTP ${response.statusCode}'}';
+      final imagePart = DataPart('image/jpeg', imageBytes);
+
+      final response = await _model.generateContent([
+        Content.multi([prompt, imagePart])
+      ]);
+
+      if (response.text != null) {
+        _processGeminiResponse(response.text!);
+      } else {
+        throw Exception("Empty response from AI");
       }
-      
-      int count = data['pill_count'] ?? 0;
-      _pillCount = count;
-      return _validateDosage(count);
-      
+
     } catch (e) {
-      return '❌ Connection lost: Try re-scanning.';
+      setState(() {
+        _isProcessing = false;
+        _displayMessage = '❌ Error: ${e.toString()}';
+      });
     }
   }
 
-  // --- Dosage Validation Function (The Cross-Check Logic) ---
+  void _processGeminiResponse(String responseText) {
+    try {
+      String cleanJson = responseText.replaceAll('```json', '').replaceAll('```', '').trim();
+      final data = jsonDecode(cleanJson);
+      
+      bool isPill = data['is_pill'] ?? false;
+      int count = data['count'] ?? 0;
+      String description = data['description'] ?? '';
+
+      setState(() {
+        _isProcessing = false;
+        
+        if (!isPill) {
+          // STRICT REQUIREMENT: Only show this specific message
+          _displayMessage = "Pill not detected";
+        } else {
+          // Show Color/Shape + Validation Message
+          String visualInfo = "Identified: $description"; 
+          _displayMessage = "$visualInfo\n${_validateDosage(count)}";
+        }
+      });
+    } catch (e) {
+      setState(() {
+        _isProcessing = false;
+        _displayMessage = '❌ Failed to parse AI response.';
+      });
+    }
+  }
+
   String _validateDosage(int actualCount) {
     if (actualCount == REQUIRED_DOSAGE) {
-      return '🟢 SUCCESS: Counted $actualCount pills. Dosage is CORRECT.';
+      return '🟢 CORRECT DOSAGE: $actualCount pills.';
     } else if (actualCount < REQUIRED_DOSAGE) {
-      int difference = REQUIRED_DOSAGE - actualCount;
-      return '⚠ UNDERDOSE: Counted $actualCount pills. Need $difference more.';
+      int diff = REQUIRED_DOSAGE - actualCount;
+      return '⚠ UNDERDOSE: Counted $actualCount. Need $diff more.';
     } else {
-      int difference = actualCount - REQUIRED_DOSAGE;
-      return '❌ OVERDOSE ALERT: Counted $actualCount pills. You have $difference too many.';
+      int diff = actualCount - REQUIRED_DOSAGE;
+      return '❌ OVERDOSE: Counted $actualCount. Remove $diff.';
     }
   }
 
-  // --- UI and Build Method (Modified to use the dynamic URL) ---
+  // --- UI WIDGETS ---
+  Widget _buildCameraPreview() {
+    if (!_isCameraInitialized || _cameraController == null) {
+      return Container(
+        color: Colors.black,
+        child: const Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+    
+    if (_capturedImage != null && !_isProcessing && !_isCountingDown) {
+      return Image.file(File(_capturedImage!.path), fit: BoxFit.cover);
+    }
+
+    return CameraPreview(_cameraController!);
+  }
+
   Widget _buildStatusContainer(bool isProcessing, String message) {
-    // ... (unchanged styling logic based on message content) ...
     Color bgColor = isProcessing ? Colors.orange.shade50 : Colors.white.withOpacity(0.95);
     Color textColor = isProcessing ? Colors.orange.shade800 : Colors.blueGrey.shade700;
     
-    if (message.contains('🟢')) {
+    // Custom colors for Success/Fail states
+    if (message.contains('CORRECT')) {
         bgColor = Colors.green.shade50;
         textColor = Colors.green.shade800;
-    } else if (message.contains('❌') || message.contains('Error')) {
+    } else if (message.contains('OVERDOSE') || message == "Pill not detected") {
         bgColor = Colors.red.shade50;
         textColor = Colors.red.shade800;
-    } else if (message.contains('⚠')) {
-        bgColor = Colors.yellow.shade50;
-        textColor = Colors.orange.shade800;
     }
 
     return Container(
@@ -169,53 +247,25 @@ class _PatientPillCountScreenState extends State<PatientPillCountScreen> {
         color: bgColor,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
+          BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 4)),
         ],
       ),
-      child: Column(
-        children: [
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-            ),
-          ),
-          if (_currentWorkingUrl.isNotEmpty) 
-            Padding(
-              padding: const EdgeInsets.only(top: 8.0),
-              child: Text(
-                'Connected via: $_currentWorkingUrl',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: textColor.withOpacity(0.6),
-                ),
-              ),
-            ),
-        ],
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w600, color: textColor),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    // ... (rest of the build method is similar, calling _buildStatusContainer) ...
     return Scaffold(
       backgroundColor: const Color(0xFFB8B5FF),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: Text(
-          'Dosage Validator: ${MATCHED_MEDICATION_NAME}',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700, color: Colors.white),
-        ),
+        title: Text('Dosage Validator', style: GoogleFonts.poppins(fontWeight: FontWeight.w700, color: Colors.white)),
         centerTitle: true,
       ),
       body: SafeArea(
@@ -224,64 +274,69 @@ class _PatientPillCountScreenState extends State<PatientPillCountScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Required Dosage: ${REQUIRED_DOSAGE} Pills',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 20),
+               Text('Required: $REQUIRED_DOSAGE Pills', textAlign: TextAlign.center, style: GoogleFonts.inter(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white)),
+               const SizedBox(height: 20),
 
-              _buildStatusContainer(_isProcessing, _displayMessage),
-              
-              const SizedBox(height: 50),
+               // --- CAMERA VIEW ---
+               Expanded(
+                 child: ClipRRect(
+                   borderRadius: BorderRadius.circular(20),
+                   child: Stack(
+                     alignment: Alignment.center,
+                     fit: StackFit.expand,
+                     children: [
+                       _buildCameraPreview(),
+                       
+                       if (_isCountingDown)
+                         Container(
+                           color: Colors.black45,
+                           child: Center(
+                             child: Text(
+                               '$_countdown',
+                               style: const TextStyle(fontSize: 80, fontWeight: FontWeight.bold, color: Colors.white),
+                             ),
+                           ),
+                         ),
+                         
+                       if (_isProcessing)
+                         Container(
+                           color: Colors.black45,
+                           child: const Center(child: CircularProgressIndicator(color: Colors.white)),
+                         ),
+                     ],
+                   ),
+                 ),
+               ),
+               
+               const SizedBox(height: 20),
+               _buildStatusContainer(_isProcessing || _isCountingDown, _displayMessage),
+               const SizedBox(height: 20),
 
-              // --- PILL COUNT BUTTON ---
-              GestureDetector(
-                onTap: _isProcessing ? null : _performPillCount,
+               // --- ACTION BUTTON ---
+               GestureDetector(
+                onTap: (_isProcessing || _isCountingDown) ? null : _startAutoCapture,
                 child: Container(
                   height: 60,
                   decoration: BoxDecoration(
-                    color: _isProcessing 
-                      ? const Color(0xFF6366F1).withOpacity(0.7) 
-                      : const Color(0xFF6366F1),
+                    color: (_isProcessing || _isCountingDown) ? Colors.grey : const Color(0xFF6366F1),
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF6366F1).withOpacity(0.4),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
+                      BoxShadow(color: const Color(0xFF6366F1).withOpacity(0.4), blurRadius: 10, offset: const Offset(0, 4)),
                     ],
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      if (_isProcessing)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      else
-                        const Icon(Icons.camera_alt, color: Colors.white, size: 24),
+                      const Icon(Icons.videocam, color: Colors.white, size: 24),
                       const SizedBox(width: 12),
                       Text(
-                        _isProcessing ? 'Counting...' : 'Scan & Validate Dosage',
-                        style: GoogleFonts.inter(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
+                        _isCountingDown ? 'Scanning...' : 'Start Video Scan',
+                        style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white),
                       ),
                     ],
                   ),
                 ),
               ),
-              const Spacer(),
             ],
           ),
         ),

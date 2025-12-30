@@ -53,3 +53,29 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     implementation("com.google.firebase:firebase-analytics")
 }
+// FILE: android/app/build.gradle.kts
+// Paste this at the very bottom, replacing the previous fix
+
+// FILE: android/app/build.gradle.kts
+// Add this to the very bottom of the file
+
+configurations.all {
+    resolutionStrategy {
+        eachDependency {
+            // Fix 1: Force Browser to a version compatible with your AGP
+            if (requested.group == "androidx.browser") {
+                useVersion("1.8.0")
+            }
+
+            // Fix 2: Force Core & Core-KTX to a stable version
+            if (requested.group == "androidx.core") {
+                useVersion("1.13.1")
+            }
+
+            // Fix 3: Force Activity to a stable version
+            if (requested.group == "androidx.activity") {
+                useVersion("1.9.3")
+            }
+        }
+    }
+}
